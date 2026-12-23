@@ -28,9 +28,10 @@ cluster` from a loop; the tool costs one second per 10k records.
 
 **Automatic baseline suppression.**
 Ignoring known clusters sounds simple but needs a persisted baseline file, a
-merge policy and a decision about what "new" means after a refactor. The
-`--min-count` flag and `blame-since` cover the immediate need (separating
-"deployed now" from "known noise"), so a baseline file is post-1.0.
+merge policy and a decision about what "new" means after a refactor. v1.0.0
+shipped only `--min-count` and `blame-since`; v1.1.0 added an opt-in baseline
+file (`--baseline` / `--write-baseline`) that marks unseen clusters as NEW and
+can fail a CI job. Deciding what to *suppress* beyond that is still open.
 
 **Per-language timezone inference.**
 Timestamps are parsed as written (ISO 8601 with optional offset). Logs without
@@ -39,13 +40,13 @@ and wrong when merging hosts in different zones. Documented rather than guessed.
 
 ## Next up
 
-1. `--baseline known.json` support so CI can fail only on clusters that were not
-   present in the previous run.
-2. Request-id correlation: a `--trace-id` selector that keeps only the crashes
+1. Request-id correlation: a `--trace-id` selector that keeps only the crashes
    whose surrounding log lines mention one id.
-3. Additional parsers, in order of demand: .NET `System.Exception`, Ruby
+2. Additional parsers, in order of demand: .NET `System.Exception`, Ruby
    `NameError` backtraces, PHP `PHP Fatal error`.
-4. A `crashlens explain <fingerprint>` command that prints the full rule table
+3. A `crashlens explain <fingerprint>` command that prints the full rule table
    hit for one cluster, including the evidence substring that matched.
-5. Optional `--diff <since>` mode that reports clusters which are new in the
+4. Optional `--diff <since>` mode that reports clusters which are new in the
    current log compared with a previous one, not just compared with a deploy.
+5. A `--baseline` merge helper (`--update-baseline`) that keeps fingerprints
+   which disappeared only because the log window is shorter than last time.

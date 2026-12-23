@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"
 
 from . import heuristics  # noqa: E402
 from .cluster import Cluster, cluster_crashes, rank  # noqa: E402

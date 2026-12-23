@@ -2,25 +2,32 @@
 
 from __future__ import annotations
 
-import html
 import json
+import textwrap
 from datetime import datetime
 
+from . import __version__
 from .cluster import Cluster, summary
 from .fingerprint import fingerprint_parts, normalise_message, normalise_type
+from .htmlreport import MAX_HTML_CLUSTERS, render_html, short_time
 from .models import Crash
 from .repo import Repo
 from .style import Painter
 
 BAR_WIDTH = 34
-MAX_HTML_BARS = 12
+DETAIL_LABEL_WIDTH = 12
+WRAP_WIDTH = 98
 
-
-def short_time(stamp: datetime | None) -> str:
-    """Compact timestamp used in tables."""
-    if stamp is None:
-        return "-"
-    return stamp.strftime("%Y-%m-%d %H:%M")
+__all__ = [
+    "BAR_WIDTH",
+    "MAX_HTML_CLUSTERS",
+    "cluster_payload",
+    "dump_json",
+    "render_html",
+    "render_terminal",
+    "report_payload",
+    "short_time",
+]
 
 
 def _local_iso(stamp: datetime | None) -> str | None:
@@ -79,13 +86,33 @@ def report_payload(
     selected = clusters if limit is None else clusters[:limit]
     return {
         "tool": "crashlens",
-        "version": "1.0.0",
+        "version": __version__,
         "generated_by": "crashlens cluster",
         "summary": summary(crashes),
         "repo": str(repo.root) if repo is not None else None,
         "clusters": [cluster_payload(cluster, repo) for cluster in selected],
         "omitted_clusters": max(0, len(clusters) - len(selected)),
     }
+
+
+def _detail_rows(
+    label: str, value: str, painter: Painter, width: int, colour: str | None = None
+) -> list[str]:
+    """One label/value detail row, wrapped with a hanging indent under the value."""
+    gutter = " " * 3
+    pad = label.ljust(DETAIL_LABEL_WIDTH) if label else " " * DETAIL_LABEL_WIDTH
+    indent = gutter + " " * (DETAIL_LABEL_WIDTH + 2)
+    wrapped = textwrap.wrap(
+        value,
+        width=max(30, width - len(indent)),
+        break_long_words=False,
+        break_on_hyphens=False,
+    ) or [""]
+    first_value = painter.paint(wrapped[0], colour) if colour else wrapped[0]
+    rows = [gutter + painter.dim(pad) + "  " + first_value]
+    for extra in wrapped[1:]:
+        rows.append(indent + (painter.paint(extra, colour) if colour else extra))
+    return rows
 
 
 def render_terminal(
@@ -95,6 +122,8 @@ def render_terminal(
     painter: Painter,
     limit: int | None = None,
     show_hints: bool = True,
+    width: int = WRAP_WIDTH,
+    new_keys: set[str] | None = None,
 ) -> str:
     """Terminal report: one ranked table followed by per-cluster details."""
     out: list[str] = []
@@ -105,9 +134,9 @@ def render_terminal(
     )
     out.append(
         painter.bold(str(data["crashes"]))
-        + " crashes in "
+        + (" crash in " if data["crashes"] == 1 else " crashes in ")
         + painter.bold(str(len(clusters)))
-        + " clusters"
+        + (" cluster" if len(clusters) == 1 else " clusters")
         + (("  [" + language_text + "]") if language_text else "")
     )
     if data["first_seen"] and data["last_seen"]:
@@ -123,13 +152,16 @@ def render_terminal(
         out.append(painter.yellow("no crashes found"))
         out.append("hint: pass a log file or a directory containing *.log files")
         return "\n".join(out)
+    fresh = set(new_keys or ())
     peak = max(cluster.count for cluster in selected)
     out.append(
-        painter.dim("  #  count  bar" + " " * (BAR_WIDTH - 2) + " fingerprint   cluster")
+        painter.dim("  #  count  bar") + painter.dim(" " * (BAR_WIDTH - 2)) + painter.dim("fingerprint   cluster")
     )
     for rank, cluster in enumerate(selected, 1):
         filled = max(1, round(BAR_WIDTH * cluster.count / peak))
-        bar = painter.paint("#" * filled, "\x1b[36m") + painter.dim("-" * (BAR_WIDTH - filled))
+        ink = "\x1b[33m" if rank == 1 else "\x1b[36m"
+        bar = painter.paint("#" * filled, ink) + painter.dim("-" * (BAR_WIDTH - filled))
+        badge = painter.paint(" NEW ", "\x1b[1m", "\x1b[41m", "\x1b[97m") if cluster.key in fresh else ""
         out.append(
             "  "
             + str(rank).rjust(1)
@@ -141,6 +173,7 @@ def render_terminal(
             + painter.dim(cluster.key)
             + "  "
             + cluster.label
+            + badge
         )
     out.append("")
     for rank, cluster in enumerate(selected, 1):
@@ -152,111 +185,38 @@ def render_terminal(
             + " "
             + painter.bold(cluster.label)
             + "  "
+            + painter.yellow(str(cluster.count) + "x")
             + painter.dim(
-                str(cluster.count)
-                + "x  "
+                "  "
                 + short_time(cluster.first_seen)
                 + " -> "
                 + short_time(cluster.last_seen)
                 + "  "
                 + ", ".join(cluster.languages)
             )
+            + (painter.red("  [new]") if cluster.key in fresh else "")
         )
         if sample.message:
             message = normalise_message(sample.message)
-            out.append("   message   " + (message[:110] + ("..." if len(message) > 110 else "")))
+            out.extend(_detail_rows("message", message, painter, width))
         if len(sample.segments) > 1:
-            out.append("   chain     " + " <- ".join(cluster.signature_chain()))
+            out.extend(_detail_rows("chain", " <- ".join(cluster.signature_chain()), painter, width))
         if actionable is not None:
-            out.append("   actionable " + actionable.location)
+            out.extend(_detail_rows("actionable", actionable.location, painter, width))
         if show_hints:
             for diagnosis in cluster.diagnoses()[:1]:
-                out.append("   root cause " + diagnosis.title + "  [" + diagnosis.rule + "]")
-                out.append("   next step  " + diagnosis.next_step)
+                out.extend(
+                    _detail_rows(
+                        "root cause",
+                        diagnosis.title + "  [" + diagnosis.rule + "]",
+                        painter,
+                        width,
+                        "\x1b[1m",
+                    )
+                )
+                out.extend(_detail_rows("next step", diagnosis.next_step, painter, width))
         out.append("")
     return "\n".join(out).rstrip() + "\n"
-
-
-def render_html(
-    clusters: list[Cluster],
-    crashes: list[Crash],
-    repo: Repo | None,
-    title: str = "crashlens report",
-    generated_at: str | None = None,
-) -> str:
-    """Self-contained HTML report with inline SVG bars and no external assets."""
-    data = summary(crashes)
-    selected = clusters[:MAX_HTML_BARS]
-    peak = max((cluster.count for cluster in selected), default=1)
-    rows: list[str] = []
-    for rank, cluster in enumerate(selected, 1):
-        sample = cluster.sample
-        assert sample is not None
-        actionable, _ = cluster.actionable(repo)
-        width = max(2, int(150 * cluster.count / peak))
-        diagnosis = cluster.diagnoses()
-        hint = diagnosis[0].rule if diagnosis else "-"
-        rows.append(
-            "<tr>"
-            + "<td class=num>" + str(rank) + "</td>"
-            + "<td class=barcell><svg width=180 height=18 role=img aria-label='count bar'>"
-            + "<rect x=0 y=2 width=" + str(width) + " height=14 rx=3 fill='#22d3ee'/>"
-            + "<text x=" + str(width + 6) + " y=14 class=bar>" + str(cluster.count) + "x</text>"
-            + "</svg></td>"
-            + "<td class=mono>" + html.escape(cluster.label) + "</td>"
-            + "<td class=msg>" + html.escape(normalise_message(sample.message) or "-") + "</td>"
-            + "<td>" + html.escape(", ".join(cluster.languages)) + "</td>"
-            + "<td class=mono>" + html.escape(str(actionable.location) if actionable else "-") + "</td>"
-            + "<td class=when>" + html.escape(short_time(cluster.first_seen)) + "</td>"
-            + "<td class=when>" + html.escape(short_time(cluster.last_seen)) + "</td>"
-            + "<td class=hintcell>" + html.escape(hint) + "</td>"
-            + "</tr>"
-        )
-    lang_text = ", ".join(
-        key + " " + str(value) for key, value in sorted(data["languages"].items())  # type: ignore[union-attr]
-    )
-    repo_text = str(repo.root) if repo is not None else "not provided"
-    stamp = generated_at or datetime.now().isoformat(timespec="seconds")
-    return "\n".join(
-        [
-            "<!doctype html>",
-            "<html lang=en><head><meta charset=utf-8>",
-            "<title>" + html.escape(title) + "</title>",
-            "<style>",
-            "body{margin:0;background:#0b0f17;color:#d1d5db;",
-            "font:15px/1.5 ui-monospace,SFMono-Regular,Consolas,monospace}",
-            "header{padding:28px 32px;border-bottom:1px solid #1f2937}",
-            "h1{margin:0 0 6px;font-size:24px;color:#f8fafc}",
-            ".sub{color:#8b9bb4}",
-            "main{padding:24px 32px 40px;overflow-x:auto}",
-            "table{border-collapse:collapse;width:100%;margin-top:18px}",
-            "th,td{text-align:left;padding:8px 12px;border-bottom:1px solid #1b2432;vertical-align:middle}",
-            "th:last-child,td:last-child{padding-right:28px}",
-            "th{color:#93c5fd;font-weight:600;font-size:13px;text-transform:uppercase}",
-            "td.num{color:#fbbf24;font-weight:700}",
-            ".mono{color:#e5e7eb}",
-            ".hint{color:#8b9bb4}",
-            ".msg{color:#9ca3af;max-width:320px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}",
-            ".when{color:#8b9bb4;font-size:13px;white-space:nowrap}",
-            ".barcell{white-space:nowrap}",
-            ".hintcell{color:#8b9bb4;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}",
-            ".msg{color:#9ca3af;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}",
-            ".bar{fill:#8b9bb4;font:11px ui-monospace}",
-            "footer{padding:18px 32px;color:#6b7280;border-top:1px solid #1f2937;font-size:12px}",
-            "</style></head><body>",
-            "<header><h1>" + html.escape(title) + "</h1>",
-            "<div class=sub>" + str(data["crashes"]) + " crashes, "
-            + str(len(clusters)) + " clusters  |  " + html.escape(lang_text)
-            + "  |  repo " + html.escape(repo_text) + "</div></header>",
-            "<main><table><thead><tr><th>#</th><th>count</th><th>cluster</th>"
-            "<th>sample message</th><th>lang</th><th>actionable</th><th>first seen</th>"
-            "<th>last seen</th><th>root cause</th></tr></thead><tbody>",
-            *rows,
-            "</tbody></table></main>",
-            "<footer>generated " + html.escape(stamp) + " by crashlens 1.0.0</footer>",
-            "</body></html>",
-        ]
-    )
 
 
 def dump_json(payload: dict[str, object]) -> str:

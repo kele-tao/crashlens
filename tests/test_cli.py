@@ -31,7 +31,7 @@ def test_version_prints_semver(capsys) -> None:
     with pytest.raises(SystemExit) as excinfo:
         main(["--version"])
     assert excinfo.value.code == 0
-    assert "1.0.0" in capsys.readouterr().out
+    assert "1.1.0" in capsys.readouterr().out
 
 
 def test_no_command_is_usage_error(capsys) -> None:

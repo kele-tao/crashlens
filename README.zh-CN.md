@@ -7,7 +7,7 @@
 [![ci](https://github.com/kele-tao/crashlens/actions/workflows/ci.yml/badge.svg)](https://github.com/kele-tao/crashlens/actions/workflows/ci.yml)
 ![python](https://img.shields.io/badge/python-3.10%2B-3776ab)
 ![license](https://img.shields.io/badge/license-MIT-green)
-![tests](https://img.shields.io/badge/tests-114%20passing-brightgreen)
+![tests](https://img.shields.io/badge/tests-146%20passing-brightgreen)
 ![deps](https://img.shields.io/badge/runtime%20deps-0-blue)
 
 ![crashlens annotate：出错的那一行，连同 git blame](docs/screenshot.png)
@@ -51,8 +51,13 @@
   标题，以及首次崩溃出现在那个提交之后多少天。
 - **与部署做关联**：`blame-since <sha>` 列出窗口内被改动的文件、动过这些文件的提交，
   以及有哪些崩溃簇命中了它们。
-- **三种输出模式**：终端、确定性的 JSON，以及单文件自包含的 HTML 报告（内联 SVG
-  条形图，不联网、不用 JS、不引用外部资源）。
+- **三种输出模式**：终端、确定性的 JSON，以及单文件可交互的 HTML 报告——汇总卡片、
+  搜索框、按运行时筛选、可展开的簇（内含出错的那一行源码与其 blame）、内联样本回溯、
+  可复制的指纹，以及明暗主题切换。CSS、JS 与 SVG 全部内联：不联网、不走 CDN、
+  不引用任何外部资源。
+- **基线门禁**：`cluster --write-baseline` 保存一次运行的指纹；之后的
+  `cluster --baseline` 会把不在文件里的簇标记为 NEW（终端、HTML 与 JSON 都有），
+  并以退出码 1 结束，于是 CI 只因新出现的 bug 而失败。
 
 ## 安装
 
@@ -101,33 +106,36 @@ $ crashlens cluster examples --repo examples/demo_repo --top 3
 9 crashes in 6 clusters  [go 1, java 2, node 2, python 2, rust 2]
 window  2025-02-14 09:15:03 .. 2025-02-14 09:52:09
 
-  #  count  bar                                 fingerprint   cluster
+  #  count  bar                                fingerprint   cluster
   1      2  ##################################  44e2098e24b9  panic at src/parser.rs
   2      2  ##################################  7bbc0b6d5bef  TypeError at srv/acme/handlers/checkout.js
   3      2  ##################################  6a97c983220d  RuntimeError at srv/acme/app/pipeline.py
 
 #1 panic at src/parser.rs  2x  2025-02-14 09:52 -> 2025-02-14 09:52  rust
-   message   called `Option::unwrap()` on a `None` value
-   actionable src/parser.rs:44 (<panic>)
+   message       called `Option::unwrap()` on a `None` value
+   actionable    src/parser.rs:44 (<panic>)
 
 #2 TypeError at srv/acme/handlers/checkout.js  2x  2025-02-14 09:21 -> 2025-02-14 09:23  node
-   message   Cannot read properties of undefined (reading <value>)
-   actionable /srv/acme/handlers/checkout.js:8 (handleCheckout)
-   root cause A value assumed to be present came back None  [none-optional]
-   next step  Guard the optional value before use: default it at the boundary, or raise a typed error carrying the request id instead of letting None travel three frames.
+   message       Cannot read properties of undefined (reading <value>)
+   actionable    /srv/acme/handlers/checkout.js:8 (handleCheckout)
+   root cause    A value assumed to be present came back None  [none-optional]
+   next step     Guard the optional value before use: default it at the boundary, or raise a typed
+                 error carrying the request id instead of letting None travel three frames.
 
 #3 RuntimeError at srv/acme/app/pipeline.py  2x  2025-02-14 09:15 -> 2025-02-14 09:18  python
-   message   order enrichment failed for checkout
-   chain     RuntimeError <- KeyError
-   actionable /srv/acme/app/pipeline.py:20 (pick_sku)
-   root cause Code indexes a mapping key that the payload does not contain  [missing-key]
-   next step  Validate the payload against an explicit schema at the parse boundary, then read it through dict.get or a dataclass so absence becomes a named error.
+   message       order enrichment failed for checkout
+   chain         RuntimeError <- KeyError
+   actionable    /srv/acme/app/pipeline.py:20 (pick_sku)
+   root cause    Code indexes a mapping key that the payload does not contain  [missing-key]
+   next step     Validate the payload against an explicit schema at the parse boundary, then read
+                 it through dict.get or a dataclass so absence becomes a named error.
 ```
 
 ![crashlens cluster：带条形图的指纹排行](docs/cluster.png)
 
-`--json` 以确定性的形式输出同一份数据（键排序、两空格缩进），
-`--html out/report.html` 则写出一个单文件自包含报告：
+`--json` 以确定性的形式输出同一份数据（键排序、两空格缩进）。`--html out/report.html`
+写出一个单文件报告：汇总卡片、搜索框、运行时筛选、可展开的簇（`#1` 默认展开）、出错行
+的源码与 blame、样本回溯，以及明暗主题切换。查看时不访问网络。
 
 ![crashlens HTML 报告](docs/report.png)
 
@@ -147,6 +155,49 @@ pipeline.py  a56bbe2 2025-02-11  1 cluster
 
 最后一行才是定调的那一行：六个簇里有五个完全不碰本次窗口内部署的东西，属于早就存在
 的已知噪声；第六个碰了，而它才是唯一值得半夜把人叫起来的那个。
+
+### 4. 基线：让 CI 只因新出现的崩溃而失败
+
+```console
+$ crashlens cluster examples/python_error.log --write-baseline .crashlens-baseline.json --no-hints
+wrote baseline .crashlens-baseline.json (1 fingerprint)
+2 crashes in 1 cluster  [python 2]
+window  2025-02-14 09:15:03 .. 2025-02-14 09:18:51
+
+  #  count  bar                                fingerprint   cluster
+  1      2  ##################################  6a97c983220d  RuntimeError at srv/acme/app/pipeline.py
+
+#1 RuntimeError at srv/acme/app/pipeline.py  2x  2025-02-14 09:15 -> 2025-02-14 09:18  python
+   message       order enrichment failed for checkout
+   chain         RuntimeError <- KeyError
+   actionable    /srv/acme/app/pipeline.py:30 (enrich)
+
+$ crashlens cluster examples --baseline .crashlens-baseline.json --top 2 --no-hints
+9 crashes in 6 clusters  [go 1, java 2, node 2, python 2, rust 2]
+window  2025-02-14 09:15:03 .. 2025-02-14 09:52:09
+
+  #  count  bar                                fingerprint   cluster
+  1      2  ##################################  44e2098e24b9  panic at src/parser.rs NEW 
+  2      2  ##################################  7bbc0b6d5bef  TypeError at srv/acme/handlers/checkout.js NEW 
+
+#1 panic at src/parser.rs  2x  2025-02-14 09:52 -> 2025-02-14 09:52  rust  [new]
+   message       called `Option::unwrap()` on a `None` value
+   actionable    src/parser.rs:44 (<panic>)
+
+#2 TypeError at srv/acme/handlers/checkout.js  2x  2025-02-14 09:21 -> 2025-02-14 09:23  node  [new]
+   message       Cannot read properties of undefined (reading <value>)
+   actionable    /srv/acme/handlers/checkout.js:8 (handleCheckout)
+baseline  5 new clusters, 1 known, compared with .crashlens-baseline.json
+
+$ echo $?
+1
+```
+
+门禁比较的是指纹而不是计数：新出现的簇即使排在 `--top` 之外也会让本次运行失败，而已
+消失的簇只会出现在 `gone since the baseline` 的说明里。同一个 NEW 标记也会出现在 HTML
+报告里。文件就是普通 JSON（`{"fingerprints": [...]}`），所以之前某次的 `cluster --json`
+报告同样可以当基线用；UTF-8、带 BOM 的 UTF-8，以及 UTF-16（PowerShell 的 `>` 写出的
+就是它）都能正常读取。
 
 ### 解析与规则目录
 
@@ -181,14 +232,15 @@ $ crashlens rules
 | 命令 | 用途 |
 | --- | --- |
 | `crashlens parse <path...>` | 解析回溯；`--json`、`--limit N`、`--max-frames N` |
-| `crashlens cluster <path...>` | 指纹与排序；`--top N`、`--json`、`--html PATH`、`--repo PATH`、`--min-count N`、`--no-hints` |
+| `crashlens cluster <path...>` | 指纹与排序；`--top N`、`--json`、`--html PATH`、`--repo PATH`、`--min-count N`、`--no-hints`、`--baseline PATH`、`--write-baseline PATH` |
 | `crashlens annotate <path...>` | 源码上下文与 blame；`--repo PATH`、`--context N`（最大 6）、`--no-blame`、`--frame actionable\|deepest`、`--raw`、`--json` |
 | `crashlens blame-since <sha> <path...>` | 部署关联；`--repo PATH`、`--json` |
 | `crashlens rules` | 打印启发式规则目录；`--json` |
 
-退出码是契约的一部分：**0** 表示产出了报告，**1** 表示什么都没匹配到（没有崩溃记录，
-或者没有任何簇触及这次部署窗口），**2** 表示用法错误（参数不对、输入缺失、仓库不可用）。
-用户侧的错误只会打印一行可操作的提示，而不是甩一整段回溯出来。
+退出码是契约的一部分：**0** 表示产出了报告，**1** 表示什么都没匹配到（没有崩溃记录、
+没有任何簇触及这次部署窗口，或者出现了不在 `--baseline` 文件里的簇），**2** 表示用法错误
+（参数不对、输入缺失、仓库不可用、基线文件读不出来）。用户侧的错误只会打印一行可操作
+的提示，而不是甩一整段回溯出来。
 
 ## 工作原理
 
@@ -204,9 +256,11 @@ flowchart TD
     H --> I[annotate<br/>context window + git blame]
     F --> J[blame-since<br/>changed files in deploy window]
     F --> K[renderers<br/>terminal / JSON / HTML]
+    F --> L[baseline diff<br/>new vs known fingerprints]
     G --> K
     I --> K
     J --> K
+    L --> K
 ```
 
 **解析**是单遍、按行处理的，每个运行时一个状态机。带时间戳的日志行会给它后面的回溯
@@ -222,7 +276,8 @@ flowchart TD
 
 **注释与 blame** 把帧里的路径解析到 checkout：先按精确相对路径，再按后缀，最后按
 basename，并跳过 vendored 目录。解析到的文件会被读出来，出错的行走箭头标出，然后针对
-那一行解析 `git blame --porcelain` 的输出。
+那一行解析 `git blame --porcelain` 的输出。HTML 报告为每个簇渲染的是同一份注释，所以它
+同样会显示源码与提交。
 
 ## 设计取舍
 
@@ -237,6 +292,10 @@ basename，并跳过 vendored 目录。解析到的文件会被读出来，出�
 3. **Blame 锚定首次崩溃，而不是最后一次。** annotate 的输出报告的是被 blame 的提交与
    *首次*崩溃之间相隔的天数，因为回答「是不是这次部署干的」的正是这个间隔。若锚定到
    最后一次崩溃，一个老 bug 就会仅仅因为它还在发生而看起来像是刚引入的。
+4. **报告只有一个文件，门禁只比较指纹。** HTML 报告把 CSS、JS 和 SVG 全部内联，因此
+   可以贴进故障工单，也可以直接从 CI 产物里打开，全程不需要网络；代价是文件比一个
+   链接大几十 KB。基线门禁只比较指纹键，不看计数、不看排序：一条从 40 次掉到 2 次的
+   崩溃仍然是同一个已知 bug，而今天新出现的簇无论是否落在 `--top` 内都会让运行失败。
 
 ## 性能
 
@@ -265,6 +324,8 @@ Java、Go、Rust），并对 parse + cluster 一起计时，取五次运行中�
 | 对重复崩溃做聚类和排序 | 是 | 是（托管） | 否 | 否 |
 | 从日志直接做源码注释 + git blame | 是 | 部分（需要 source map） | 否 | 否 |
 | 部署关联（`blame-since`） | 是 | 发布跟踪，托管 | 否 | 否 |
+| 离线可交互的 HTML 报告（搜索、筛选、内联 blame） | 是 | 否（托管 UI） | 否 | 否 |
+| 只因基线之后新出现的簇而判 CI 失败 | 是 | 告警规则，托管 | 否 | 否 |
 | 跨进程聚合、告警、看板 | **否** | 是 | 否 | 否 |
 | 运行时依赖 | 0 | 重 | 0 | 0 |
 
@@ -274,8 +335,7 @@ Java、Go、Rust），并对 parse + cluster 一起计时，取五次运行中�
 ## 路线图
 
 - 按 request id / trace id 做跨文件关联，让一次请求的输出能跨服务拼接起来。
-- 一份 `--ignore` 规则文件，用于已知的噪声指纹，这样 CI 就能拿「自 main 以来出现了
-  新簇」当门禁。
+- 一套基线合并策略（`--update-baseline`），避免较短日志窗口里只是暂时缺席的指纹被丢掉。
 - 支持来自 `structlog`/JSON 日志的 Python `--format json` 输入，而不只是文本。
 - `--watch` 模式：tail 一个日志文件，某个簇的计数一越过阈值就立刻打印出来。
 - 为压缩过的 Node bundle 提供可选的 `sourcemap` 解析（v1.0 不做；当前的 Node 处理按
@@ -285,15 +345,15 @@ Java、Go、Rust），并对 parse + cluster 一起计时，取五次运行中�
 
 ```console
 $ pytest -q
-114 passed in 3.34s
+146 passed in 6.96s
 $ python -m coverage run --source=src/crashlens -m pytest -q && python -m coverage report
-TOTAL                           1528    151    90%
+TOTAL                           1775    144    92%
 ```
 
 测试套件覆盖全部五个解析器（包括链式异常和 `... N more` 的省略形式）、指纹稳定性、
 排序的确定性、十二条启发式规则、仓库匹配、git blame、blame-since 关联、每一个有文档
-的参数、两个非零退出码、unicode 输入（中日韩字符 + emoji）、恶意 HTML 输入，以及一份
-300 条崩溃的日志。测试从不访问网络。
+的参数、三个非零退出码、unicode 输入（中日韩字符 + emoji）、恶意 HTML 输入、看板的
+转义与交互钩子、基线往返与编码容错，以及一份 300 条崩溃的日志。测试从不访问网络。
 
 ## 参与贡献
 

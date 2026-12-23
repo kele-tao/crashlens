@@ -47,10 +47,10 @@ examples have somewhere to resolve: `handlers/checkout.js`,
 python ../.tools/term_screenshot.py --cmd "python -m crashlens annotate examples/python_error.log --repo examples/demo_repo" --out docs/screenshot.png --title "crashlens annotate" --cwd .
 
 # terminal render of cluster (docs/cluster.png)
-python ../.tools/term_screenshot.py --cmd "python -m crashlens cluster examples --repo examples/demo_repo --top 4" --out docs/cluster.png --title "crashlens cluster" --cwd .
+python ../.tools/term_screenshot.py --cmd "python -m crashlens cluster examples --repo examples/demo_repo --top 3" --out docs/cluster.png --title "crashlens cluster" --cwd .
 
 # HTML report rendered by crashlens itself (docs/report.html -> docs/report.png)
-python -m crashlens cluster examples --repo examples/demo_repo --html docs/report.html --json > /dev/null
+python -m crashlens cluster examples --repo examples/demo_repo --html docs/report.html
 python ../.tools/screenshot.py --html docs/report.html --out docs/report.png --full-page
 ```
 

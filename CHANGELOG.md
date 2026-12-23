@@ -6,6 +6,39 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-23
+
+### Added
+
+- Interactive single-file HTML report: summary cards, search box, per-runtime
+  filter, expandable clusters with the exception chain, the failing source line
+  with its blame, inline traceback, copyable fingerprint and a dark/light
+  switch. Still one file with inline CSS, JS and SVG and no external assets.
+- `cluster --baseline PATH` marks clusters that are absent from an earlier run
+  as NEW (terminal, HTML and JSON) and exits 1 when any appear, so CI can fail
+  on new bugs only. `cluster --write-baseline PATH` saves the fingerprints of
+  the current run; the output of `cluster --json` is accepted as a baseline too.
+  UTF-8, UTF-8 with BOM and UTF-16 files all load.
+- The report shows the source window and git blame of each cluster's actionable
+  frame, reusing the same annotation path as the `annotate` command.
+- 32 new tests (146 total) covering the dashboard markup, XSS escaping,
+  determinism, cluster cap, baseline round trip, encoding tolerance and the
+  baseline exit-code contract.
+
+### Changed
+
+- Terminal detail rows align on a 12 character label column and wrap long
+  values with a hanging indent instead of falling back to column 0; the top
+  ranked bar is drawn in amber; single-cluster runs read "1 crash in 1 cluster"
+  instead of "1 clusters".
+- `cluster` JSON now reports the running package version instead of a literal.
+
+### Removed
+
+- `cluster.blame_clusters` / `ClusterBlame`: unused helper whose docstring
+  claimed the HTML report consumed it; the report now annotates through
+  `annotate.annotate_crash`, which returns source lines and blame together.
+
 ## [1.0.0] - 2026-02-14
 
 ### Added
@@ -36,5 +69,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - 114 pytest tests covering all five parsers, clustering, heuristics, repository
   matching, CLI contract and renderers.
 
-[Unreleased]: https://github.com/kele-tao/crashlens/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/kele-tao/crashlens/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/kele-tao/crashlens/releases/tag/v1.1.0
 [1.0.0]: https://github.com/kele-tao/crashlens/releases/tag/v1.0.0

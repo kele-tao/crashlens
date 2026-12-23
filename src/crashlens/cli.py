@@ -2,7 +2,8 @@
 
 Exit codes
     0  analysis completed and a report was produced
-    1  nothing matched (no crash records parsed, or no crash hit a recent change)
+    1  nothing matched (no crash records parsed, or no crash hit a recent change),
+       or `cluster --baseline` found a cluster that is not in the baseline
     2  usage error (bad flag, missing input, unusable repository)
 """
 
@@ -15,6 +16,7 @@ from collections.abc import Sequence
 
 from . import __version__, heuristics
 from .annotate import render_annotation
+from .baseline import BaselineDiff, BaselineError, compare, load_baseline, write_baseline
 from .cluster import summary
 from .engine import (
     UserError,
@@ -88,6 +90,16 @@ def build_parser() -> Parser:
     cluster_cmd.add_argument("--repo", metavar="PATH", help="repository root used to pick actionable frames")
     cluster_cmd.add_argument("--no-hints", action="store_true", help="hide the root-cause heuristics")
     cluster_cmd.add_argument("--min-count", type=int, default=1, help="drop clusters seen fewer than N times")
+    cluster_cmd.add_argument(
+        "--baseline",
+        metavar="PATH",
+        help="compare with the fingerprints in PATH: unseen clusters are marked NEW and exit code 1",
+    )
+    cluster_cmd.add_argument(
+        "--write-baseline",
+        metavar="PATH",
+        help="save the fingerprints of this run to PATH for a later --baseline comparison",
+    )
 
     annotate_cmd = sub.add_parser(
         "annotate", parents=[common], help="show the failing source line with git blame"
@@ -234,8 +246,31 @@ def cmd_cluster(args: argparse.Namespace) -> int:
     if args.min_count > 1:
         clusters = [cluster for cluster in clusters if cluster.count >= args.min_count]
     top = args.top if args.top and args.top > 0 else None
+    baseline_keys: set[str] | None = None
+    diff: BaselineDiff | None = None
+    if args.baseline:
+        try:
+            baseline_keys = load_baseline(args.baseline)
+        except BaselineError as exc:
+            raise UserError(str(exc)) from exc
+        diff = compare(clusters, baseline_keys)
+    if args.write_baseline:
+        try:
+            written, count = write_baseline(args.write_baseline, clusters, __version__)
+        except OSError as exc:
+            raise UserError("cannot write baseline: " + str(exc)) from exc
+        sys.stderr.write(
+            "wrote baseline "
+            + str(written)
+            + " ("
+            + str(count)
+            + " fingerprint"
+            + ("" if count == 1 else "s")
+            + ")\n"
+        )
+    fresh = set(diff.new) if diff is not None else None
     if args.html:
-        html_text = render_html(clusters, analysis.crashes, analysis.repo)
+        html_text = render_html(clusters, analysis.crashes, analysis.repo, new_keys=fresh)
         target = pathlib.Path(args.html)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(html_text, encoding="utf-8")
@@ -249,15 +284,55 @@ def cmd_cluster(args: argparse.Namespace) -> int:
             "clusters": [cluster_payload(cluster, analysis.repo) for cluster in (clusters if top is None else clusters[:top])],
             "omitted_clusters": max(0, len(clusters) - (top or len(clusters))),
         }
+        if diff is not None:
+            payload["baseline"] = {
+                "source": str(args.baseline),
+                "new": sorted(diff.new),
+                "gone": sorted(diff.gone),
+                "new_count": len(diff.new),
+                "known_count": len(diff.known),
+            }
         sys.stdout.write(dump_json(payload))
-        return 0
+        return 1 if fresh else 0
     painter = _painter(args)
     if not clusters:
         sys.stderr.write("crashlens: no crash records found in " + ", ".join(args.paths) + "\n")
         return 1
     sys.stdout.write(render_terminal(clusters, analysis.crashes, analysis.repo, painter, limit=top,
-                                     show_hints=not args.no_hints))
-    return 0
+                                     show_hints=not args.no_hints, new_keys=fresh))
+    if diff is not None:
+        sys.stdout.write(
+            render_baseline_summary(diff, args.baseline, painter)
+        )
+    return 1 if fresh else 0
+
+
+def render_baseline_summary(diff: BaselineDiff, source: str, painter: Painter) -> str:
+    """One closing line that states what the baseline comparison found."""
+    new_word = "cluster" if len(diff.new) == 1 else "clusters"
+    if diff.new:
+        head = painter.red(painter.bold(str(len(diff.new)))) + " new " + new_word
+    else:
+        head = painter.green(painter.bold("0")) + " new clusters"
+    gone = (
+        ", "
+        + str(len(diff.gone))
+        + " gone since the baseline"
+        if diff.gone
+        else ""
+    )
+    return (
+        painter.dim("baseline  ")
+        + head
+        + painter.dim(
+            ", "
+            + str(len(diff.known))
+            + " known, compared with "
+            + str(source)
+            + gone
+        )
+        + "\n"
+    )
 
 
 def summary_payload(crashes: list[Crash]) -> dict[str, object]:

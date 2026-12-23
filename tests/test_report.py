@@ -145,3 +145,49 @@ def test_terminal_report_is_byte_identical_across_runs() -> None:
     a = render_terminal(first.clusters, first.crashes, first.repo, Painter(False))
     b = render_terminal(second.clusters, second.crashes, second.repo, Painter(False))
     assert a == b
+
+
+def test_terminal_detail_rows_align_to_the_label_column() -> None:
+    data = analysis()
+    text = render_terminal(data.clusters, data.crashes, data.repo, Painter(False))
+    row = next(line for line in text.splitlines() if line.startswith("   next step"))
+    # 3 space gutter + 12 character label + 2 space gap = column 17
+    assert row[15:17] == "  "
+    assert row.index("Guard") == 17
+    assert row[:3] == "   "
+
+
+def test_terminal_detail_values_wrap_with_a_hanging_indent() -> None:
+    data = analysis()
+    width = 80
+    text = render_terminal(data.clusters, data.crashes, data.repo, Painter(False), width=width)
+    lines = text.splitlines()
+    detail = [line for line in lines if line.startswith("   ")]
+    assert detail, "expected detail rows"
+    assert max(len(line) for line in detail) <= width
+    wrapped = [
+        line
+        for line in detail
+        if line.startswith(" " * 17) and line.strip() and not line.strip()[0].isdigit()
+    ]
+    assert wrapped, "expected at least one wrapped detail row at width 80"
+    assert all(line[:17] == " " * 17 for line in wrapped)
+
+
+def test_terminal_report_marks_clusters_missing_from_a_baseline() -> None:
+    data = analysis()
+    plain = render_terminal(data.clusters, data.crashes, data.repo, Painter(False))
+    assert "NEW" not in plain
+    key = data.clusters[0].key
+    marked = render_terminal(
+        data.clusters, data.crashes, data.repo, Painter(False), new_keys={key}
+    )
+    assert marked.count(" NEW ") == 1
+    assert " [new]" in marked
+
+
+def test_terminal_report_escapes_nothing_it_should_keep() -> None:
+    data = analysis()
+    text = render_terminal(data.clusters, data.crashes, data.repo, Painter(False))
+    assert "order enrichment failed for checkout" in text
+    assert "RuntimeError <- KeyError" in text

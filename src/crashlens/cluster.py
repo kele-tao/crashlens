@@ -7,7 +7,6 @@ from datetime import datetime
 
 from . import heuristics
 from .fingerprint import actionable_frame, fingerprint, fingerprint_label
-from .gitinfo import Blame, blame_line
 from .models import Crash, Frame
 from .repo import Repo
 
@@ -123,37 +122,3 @@ def summary(crashes: list[Crash]) -> dict[str, object]:
         "first_seen": min(stamps).isoformat() if stamps else None,
         "last_seen": max(stamps).isoformat() if stamps else None,
     }
-
-
-@dataclass
-class ClusterBlame:
-    """Blame attribution for the actionable frame of a cluster."""
-
-    cluster_key: str
-    path: str
-    line: int
-    blame: Blame
-
-
-def blame_clusters(clusters: list[Cluster], repo: Repo) -> list[ClusterBlame]:
-    """Attach git blame to every cluster that resolves inside *repo*.
-
-    Used by the HTML report and the JSON output so a reader can see which
-    commit introduced the line that is crashing, without a second command.
-    """
-    found: list[ClusterBlame] = []
-    for cluster in clusters:
-        frame = actionable_frame(cluster.sample, repo) if cluster.sample else None
-        if frame is None or not frame.file or frame.line is None:
-            continue
-        path = repo.locate(frame.file)
-        if path is None:
-            continue
-        relative = repo.relative(path)
-        blame = blame_line(repo.root, relative, frame.line)
-        if blame is None:
-            continue
-        found.append(
-            ClusterBlame(cluster_key=cluster.key, path=relative, line=frame.line, blame=blame)
-        )
-    return found
